@@ -200,7 +200,7 @@ class AMRStateManager : public amrex::AmrCore {
      * @note Resetting the initialised flag after an exception does not
      *       explicitly roll back any partially created AMReX hierarchy.
      */
-    void initialise(amrex::Real time = 0.0) {
+    void initialise(amrex::Real time = 0.0, bool do_average_down = false) {
         if (is_initialised)
             throw std::runtime_error("AMRStateManager::initialise(): Can only initialise once.");
         is_initialised = true;
@@ -209,6 +209,12 @@ class AMRStateManager : public amrex::AmrCore {
         } catch (const std::exception& e) {
             is_initialised = false;
             throw;
+        }
+        if (!do_average_down)
+            return;
+
+        for (int lev = finestLevel() - 1; lev >= 0; --lev) {
+            AverageDown(lev);
         }
     }
 
