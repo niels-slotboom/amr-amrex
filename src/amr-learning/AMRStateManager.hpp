@@ -897,8 +897,8 @@ class AMRStateManager : public amrex::AmrCore {
     /**
      * @brief Clears all state and scratch MultiFabs at a level.
      *
-     * Clears the allocations associated with the @c current, @c next and
-     * scratch MultiFabs at the requested level, and invalidates both state
+     * Clears the MultiFabs associated with the @c current, @c next and
+     * scratch state at the requested level, and invalidates both state
      * timestamps.
      *
      * @param lev Level whose MultiFabs are to be cleared.
@@ -906,16 +906,15 @@ class AMRStateManager : public amrex::AmrCore {
      * @post Both state MultiFabs at @p lev are cleared.
      * @post Both state timestamps at @p lev are invalid.
      * @post All scratch MultiFabs at @p lev are cleared.
-     *
-     * @note This helper does not perform a level-range check.
      */
     void clear_all(int lev) {
-        state_current[lev]->clear();
+        throw_if_lev_inactive(lev);
+        state_current[lev] = std::make_unique<amrex::MultiFab>();
         times_current[lev] = invalid_time;
-        state_next[lev]->clear();
+        state_next[lev] = std::make_unique<amrex::MultiFab>();
         times_next[lev] = invalid_time;
         for (int id = 0; id < scratch_count; ++id) {
-            scratch[id][lev]->clear();
+            scratch[id][lev] = std::make_unique<amrex::MultiFab>();
         }
     }
 
