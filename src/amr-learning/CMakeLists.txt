@@ -12,4 +12,4 @@ add_executable(amr-learning ${SOURCES_AMR_LEARNING} ${HEADERS_BOXERT_TEST})
 #     CUDA_RESOLVE_DEVICE_SYMBOLS ON
 # )
 
-target_link_libraries(amr-learning PRIVATE amrex Boxer::boxer)
+target_link_libraries(amr-learning PRIVATE amrex treesap Boxer::boxer)

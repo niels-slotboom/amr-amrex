@@ -1,6 +1,8 @@
 #include <AMReX.H>
 #include <AMReX_Print.H>
 
+#include "AMRStateManager.hpp"
+
 int main(int argc, char* argv[]) {
     amrex::Initialize(argc, argv);
     {
