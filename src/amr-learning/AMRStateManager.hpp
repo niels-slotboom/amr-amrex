@@ -211,6 +211,18 @@ class AMRStateManager : public amrex::AmrCore {
             is_initialised = false;
             throw;
         }
+        if (!do_average_down)
+            return;
+
+        // this technically breaks the "dont modify current" contract but its not user-facing so it gets a pass
+        for (int lev = finestLevel() - 1; lev >= 0; --lev) {
+            amrex::average_down(*state_current[lev + 1], *state_current[lev], Geom(lev + 1), Geom(lev), 0, ncomp,
+                                refRatio(lev));
+        }
+
+        for (int lev = 0; lev <= finestLevel(); ++lev) {
+            FillPatch(*state_current[lev], time, true);
+        }
     }
 
     /**
@@ -676,11 +688,7 @@ class AMRStateManager : public amrex::AmrCore {
      *
      * @post All state and scratch MultiFabs at @p lev have been defined using
      *       @p ba and @p dm.
-     * @post The @c current state has been populated and committed at @p time.
-     * @post The @c next timestamp is invalid.
-     *
-     * @note The scratch MultiFabs are allocated but their contents are
-     *       otherwise uninitialised.
+     * @post The @c next state has been populated at @p time.
      */
     void MakeNewLevelFromScratch(int lev, amrex::Real time, const amrex::BoxArray& ba,
                                  const amrex::DistributionMapping& dm) override {
@@ -710,7 +718,7 @@ class AMRStateManager : public amrex::AmrCore {
             });
         }
 
-        // FillPatch, conditionally average down and commit
+        // FillPatch and commit
         FillPatch(state_next_lev, time, true);
         commit_next_to_current(lev);
     }
