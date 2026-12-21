@@ -1,8 +1,13 @@
 #include <AMReX.H>
 #include <AMReX_Print.H>
 
+#include <Boxer/Boxer.hpp>
+
+#include "AMRModel.hpp"
 #include "AMRStateManager.hpp"
 
+#include "AMReX_AmrMesh.H"
+#include "NoOpErrorEstimator.hpp"
 #include "pde-model/PDEModel.hpp"
 #include "pde-model/boundary-conditions/DirichletBC.hpp"
 #include "pde-model/initial-conditions/FunctionInit.hpp"
@@ -30,13 +35,30 @@ int main(int argc, char* argv[]) {
         PDEModelType pde_model({"f"}, geom, dt, rhs, init);
 
         // set up AMR model
-        // todo...
+        using ErrorEstimatorType = NoOpErrorEstimator<RHSType::ncomp, RHSType::ngrow>;
+        using AMRModelType = AMRModel<ErrorEstimatorType>;
+        amrex::AmrInfo amr_info;
+
+        amr_info.max_level = 1;
+
+        amr_info.ref_ratio = {amrex::IntVect(2)};
+
+        amr_info.blocking_factor = {amrex::IntVect(8), amrex::IntVect(8)};
+
+        amr_info.max_grid_size = {amrex::IntVect(64), amrex::IntVect(64)};
+
+        amr_info.n_error_buf = {amrex::IntVect(1), amrex::IntVect(1)};
+
+        amr_info.grid_eff = 0.7;
+        amr_info.n_proper = 1;
+        amr_info.verbose = 0;
+        AMRModelType amr_model(amr_info);
 
         // set up AMRStateManager
-        // todo...
-        // initialise, use boxer to check if it makes sense...
+        AMRStateManager<PDEModelType, AMRModelType, 0> state(pde_model, amr_model);
 
-        amrex::AllPrint() << "Hello, World!" << std::endl;
+        state.initialise();
+        boxer::show(state, 0);
     }
     amrex::Finalize();
 }

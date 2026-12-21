@@ -16,7 +16,7 @@ concept ErrorEstimatorConcept = std::is_trivially_copyable_v<F> && requires {
 } && []<std::size_t... Is>(std::index_sequence<Is...>) {
     // Check that every component-specific RHS instantiation is valid.
     return (requires(const F & f,
-                     const amrex::IntVect idx,                     ///< Grid index to evaluate RHS at
+                     const amrex::IntVect & idx,                   ///< Grid index to evaluate RHS at
                      amrex::Real time,                             ///< Current simulation time
                      const amrex::Array4<const amrex::Real> & arr, ///< View into source FAB data buffer
                      const amrex::GeometryData & geom              ///< GPU-safe domain geometry data
@@ -40,5 +40,6 @@ concept AMRModelConcept = requires {
     { m.get_error_estimator() } -> std::same_as<const typename M::ErrorEstimatorType&>;
 
     { m.get_amr_info() } -> std::same_as<const amrex::AmrInfo&>;
+} && requires(M& m) {
     { m.get_interpolator() } -> std::same_as<amrex::Interpolater&>;
 };

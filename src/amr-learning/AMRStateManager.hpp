@@ -6,6 +6,7 @@
 #include "AMReX_MultiFabUtil.H"
 #include "pde-model/PDEModelConcepts.hpp"
 #include "util/ScopedTimer.hpp"
+#include "util/static_for.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -209,12 +210,6 @@ class AMRStateManager : public amrex::AmrCore {
         } catch (const std::exception& e) {
             is_initialised = false;
             throw;
-        }
-        if (!do_average_down)
-            return;
-
-        for (int lev = finestLevel() - 1; lev >= 0; --lev) {
-            AverageDown(lev);
         }
     }
 
@@ -634,7 +629,7 @@ class AMRStateManager : public amrex::AmrCore {
     void ErrorEst(int lev, amrex::TagBoxArray& tags, amrex::Real time, int /*ngrow*/) override {
         tags.setVal(amrex::TagBox::CLEAR);
         auto error_estimator = amr_model.get_error_estimator();
-        auto geom = Geom(lev).Data();
+        auto geom = Geom(lev).data();
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -647,7 +642,7 @@ class AMRStateManager : public amrex::AmrCore {
                 amrex::IntVect idx{i, j, k};
                 bool refine = false;
 
-                static_for<ncomp>([&] AMREX_GPU_DEVICE<int comp>() {
+                treesap::static_for<ncomp>([&] AMREX_GPU_DEVICE<int comp>() {
                     refine = refine || error_estimator.template operator()<comp>(idx, time, arr, geom);
                 });
 
@@ -689,9 +684,7 @@ class AMRStateManager : public amrex::AmrCore {
      */
     void MakeNewLevelFromScratch(int lev, amrex::Real time, const amrex::BoxArray& ba,
                                  const amrex::DistributionMapping& dm) override {
-
         define_all(lev, time, ba, dm);
-
         // populate next with initial data
         amrex::MultiFab& state_next_lev = get_next(lev);
         InitType init = pde_model.get_init();
@@ -712,12 +705,12 @@ class AMRStateManager : public amrex::AmrCore {
                 amrex::Real y = lo[1] + (j - domain.smallEnd(1) + 0.5) * dx[1];
                 amrex::Real z = lo[2] + (k - domain.smallEnd(2) + 0.5) * dx[2];
 
-                static_for<ncomp>(
+                treesap::static_for<ncomp>(
                     [=] AMREX_GPU_DEVICE<int comp>() { arr(i, j, k, comp) = init.template operator()<comp>(x, y, z); });
             });
         }
 
-        // FillPatch and commit
+        // FillPatch, conditionally average down and commit
         FillPatch(state_next_lev, time, true);
         commit_next_to_current(lev);
     }
@@ -890,6 +883,12 @@ class AMRStateManager : public amrex::AmrCore {
      *       populating the newly defined state buffers as appropriate.
      */
     void define_all(int lev, amrex::Real time, const amrex::BoxArray& ba, const amrex::DistributionMapping& dm) {
+        // register ba and dm so find_level can succeed in init/regrids
+        SetBoxArray(lev, ba);
+        SetDistributionMap(lev, dm);
+        if (lev > finest_level)
+            SetFinestLevel(lev);
+
         // define all multifabs
         state_current[lev]->define(ba, dm, ncomp, ngrow);
         times_current[lev] = invalid_time;
