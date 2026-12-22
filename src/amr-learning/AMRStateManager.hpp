@@ -168,13 +168,18 @@ class AMRStateManager : private amrex::AmrCore {
     /** @brief Number of ghost cells allocated around each state MultiFab. */
     constexpr static int ngrow = PDEModelType::ngrow;
 
-  public: // re-expose useful public interface
+  public: // re-expose useful public interface (read-only)
     using amrex::AmrCore::boxArray;
     using amrex::AmrCore::DistributionMap;
     using amrex::AmrCore::finestLevel;
-    using amrex::AmrCore::Geom;
     using amrex::AmrCore::maxLevel;
     using amrex::AmrCore::refRatio;
+
+    /** @brief Read-only access to the geometry of level @p lev. */
+    const amrex::Geometry& Geom(int lev) const noexcept { return amrex::AmrCore::Geom(lev); }
+
+    /** @brief Read-only access to the geometry of all levels. */
+    const amrex::Vector<amrex::Geometry>& Geom() const noexcept { return amrex::AmrCore::Geom(); }
 
     /**
      * @brief Provides a reference to the mesh for Boxer::show().
