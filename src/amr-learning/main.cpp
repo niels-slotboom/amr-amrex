@@ -58,7 +58,7 @@ int main(int argc, char* argv[]) {
         AMRStateManager<PDEModelType, AMRModelType, 0> state(pde_model, amr_model);
 
         state.initialise();
-        boxer::show(state, 0);
+        boxer::show(state.mesh(), 0);
     }
     amrex::Finalize();
 }
