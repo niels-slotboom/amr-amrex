@@ -4,6 +4,7 @@
 #include <AMReX_Interpolater.H>
 
 #include <concepts>
+#include <cstddef>
 #include <type_traits>
 
 template <typename F>
@@ -37,9 +38,9 @@ concept AMRModelConcept = requires {
     requires M::ErrorEstimatorType::ngrow == M::ngrow;
 } && requires(const M& m) {
     requires ErrorEstimatorConcept<typename M::ErrorEstimatorType>;
+    { m.get_average_down_at_init() } -> std::same_as<bool>;
+    { m.get_regrid_interval() } -> std::same_as<int>;
     { m.get_error_estimator() } -> std::same_as<const typename M::ErrorEstimatorType&>;
-
     { m.get_amr_info() } -> std::same_as<const amrex::AmrInfo&>;
-} && requires(M& m) {
     { m.get_interpolator() } -> std::same_as<amrex::Interpolater&>;
 };
