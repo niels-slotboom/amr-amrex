@@ -12,7 +12,7 @@ template <int ncomp_> struct LohnerEstimator {
     static constexpr int ngrow = 1;
 
     amrex::Real scale = 1;
-    amrex::Real threshold = 0.00025;
+    amrex::Real threshold = 0.015;
 
     template <int comp>
     AMREX_FORCE_INLINE AMREX_GPU_HOST_DEVICE bool operator()(const amrex::IntVect& idx, amrex::Real time,
@@ -33,7 +33,7 @@ template <int ncomp_> struct LohnerEstimator {
         amrex::Real grad_squared = contract([&]<int a> { return grad({a}) * grad({a}); });
 
         amrex::Real error_est = hessian_squared / (grad_squared + scale * scale);
-        return (error_est > threshold);
+        return (error_est > threshold * threshold);
     }
 };
 
