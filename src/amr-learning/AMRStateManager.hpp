@@ -53,6 +53,7 @@
  * | Operation                                  | Source (read)                                      | Destination (modified)                    |
  * |--------------------------------------------|----------------------------------------------------|-------------------------------------------|
  * | Integrator update of level \f$\ell\f$      | @c current[l] (and scratch as needed)              | @c next[l]                                |
+ * | make_scratch(l)                            | Grid layout of level l                             | New caller-owned MultiFabs                |
  * | FillPatch(mf, t, CoarseSource::Current)    | Valid cells of @p mf; @c current[l-1]              | Ghost cells of @p mf                      |
  * | FillPatch(mf, t, CoarseSource::Next)       | Valid cells of @p mf; @c next[l-1]                 | Ghost cells of @p mf                      |
  * | FillPatch(mf, t, CoarseSource::Both)       | Valid cells of @p mf; @c current[l-1] and          | Ghost cells of @p mf                      |
@@ -119,17 +120,16 @@
  *   uncommitted @c next states. Coarser levels may still hold @c next states.
  *
  * @par Scratch buffers
- * Scratch MultiFabs provide temporary workspace. They are allocated and
- * cleared alongside the state buffers, but their contents are not preserved
- * when a level is created or remade.
+ * Scratch MultiFabs provide temporary workspace. The manager does not store
+ * them: make_scratch() allocates a new set on the layout of a level and hands
+ * ownership to the caller. The memory is released when the returned array goes
+ * out of scope. Scratch is not updated by regridding.
  *
  * @tparam PDEModelType Type of the PDE model providing the state component
  *         count, ghost-cell requirements, initial data and physical boundary
  *         conditions.
  * @tparam AMRModelType AMR model type providing the AMR configuration and
  *         spatial interpolation operator.
- * @tparam scratch_count Number of scratch MultiFabs maintained per level.
- *         Must be non-negative.
  *
  * @pre PDEModelType satisfies treesap::PDEModelConcept.
  * @pre AMRModelType satisfies AMRModelConcept.
@@ -146,11 +146,10 @@
  * @note This class does not provide thread-safety guarantees for concurrent
  *       operations on its state buffers.
  */
-template <typename PDEModelType, typename AMRModelType, int scratch_count = 0>
+template <typename PDEModelType, typename AMRModelType>
     requires(treesap::PDEModelConcept<PDEModelType> && AMRModelConcept<AMRModelType>)
 class AMRStateManager : private amrex::AmrCore {
 
-    static_assert(scratch_count >= 0);
     static_assert(PDEModelType::ncomp == AMRModelType::ncomp);
     static_assert(PDEModelType::ngrow >= AMRModelType::ngrow);
 
@@ -235,7 +234,6 @@ class AMRStateManager : private amrex::AmrCore {
             times_current.push_back(invalid_time);
             state_next.push_back(std::make_unique<amrex::MultiFab>());
             times_next.push_back(invalid_time);
-            scratch.push_back(amrex::Array<amrex::MultiFab, scratch_count>{});
         }
     }
 
@@ -434,8 +432,9 @@ class AMRStateManager : private amrex::AmrCore {
      * selected by @p coarse_source (@c current[l-1], @c next[l-1], or both
      * time-interpolated to @p time).
      * Modifies: the ghost cells of @p mf only. Neither coarse buffer nor any
-     * timestamp is modified. @p mf may be a @c next buffer, a scratch buffer,
-     * or any other MultiFab with the layout of level \f$\ell\f$.
+     * timestamp is modified. @p mf may be a @c next buffer, a scratch
+     * MultiFab obtained from make_scratch(), or any other MultiFab with the
+     * layout of level \f$\ell\f$.
      *
      * @param mf MultiFab whose ghost cells are to be filled. Its BoxArray and
      *        DistributionMapping must correspond to an active level in this
@@ -664,7 +663,9 @@ class AMRStateManager : private amrex::AmrCore {
      * @pre @c get_regrid_interval() is at least 1.
      *
      * @note A regrid invalidates references to the buffers of any level that is
-     *       remade or removed, and may change finestLevel().
+     *       remade or removed, and may change finestLevel(). Caller-owned
+     *       scratch for such a level keeps the old layout and must not be
+     *       reused.
      *
      * @throws std::runtime_error if the manager is not initialised or the level
      *         times are invalid or out of sync.
@@ -789,62 +790,51 @@ class AMRStateManager : private amrex::AmrCore {
      */
     amrex::Real get_current_time(int lev) const { return times_current[lev]; }
 
+  public: // scratch
     /**
-     * @brief Returns a mutable reference to a scratch MultiFab.
-     *
-     * Scratch MultiFabs provide temporary workspace for operations performed
-     * by the integrator. Their contents are not managed as time-dependent
-     * states and they have no associated timestamps. They have the layout of
-     * level @p lev, so they can be passed to FillPatch() (which then modifies
-     * only their ghost cells).
-     *
-     * @param lev AMR level whose scratch buffer is requested.
-     * @param id Index of the scratch buffer, in the range
-     *        \f$ [0,\texttt{scratch\_count}) \f$.
-     * @return Mutable reference to the selected scratch MultiFab.
-     *
-     * @pre The manager has been initialised.
-     * @pre @p lev is an active level in the AMR hierarchy.
-     * @pre @p id is a valid scratch-buffer index.
-     *
-     * @note Scratch contents are not preserved when a level is created or
-     *       remade. The caller must initialise scratch data before reading it.
-     *
-     * @throws std::runtime_error if the manager has not been initialised.
-     * @throws std::invalid_argument if @p lev or @p id is invalid.
+     * @brief A set of @c count scratch MultiFabs, owned by the caller.
+     * @tparam count Number of independent scratch MultiFabs
      */
-    amrex::MultiFab& get_scratch(int lev, int id) {
-        throw_if_not_initialised();
-        throw_if_scratch_id_invalid(id);
-        throw_if_lev_inactive(lev);
-        return scratch[lev][id];
-    }
+    template <int count> using ScratchArray = amrex::Array<amrex::MultiFab, count>;
 
     /**
-     * @brief Returns a mutable reference to the scratch Multifab array at the given @c lev
+     * @brief Allocates a new set of scratch MultiFabs on the layout of a level.
      *
-     * Scratch MultiFabs provide temporary workspace for operations performed
-     * by the integrator. Their contents are not managed as time-dependent
-     * states and they have no associated timestamps. They have the layout of
-     * level @p lev, so they can be passed to FillPatch() (which then modifies
-     * only their ghost cells).
+     * Each MultiFab has the BoxArray and DistributionMapping of level @p lev,
+     * @c ncomp components and @c ngrow ghost cells. They are not associated
+     * with a simulation time, and their contents must be written before being
+     * read. Because they share the level's layout, they can be passed to
+     * FillPatch() (which then modifies only their ghost cells).
      *
-     * @param lev AMR level whose scratch buffer is requested.
-     * @return Mutable reference to the selected scratch MultiFab array.
+     * @par Data flow
+     * Reads: the grid layout of level @p lev.
+     * Modifies: nothing in the manager.
+     *
+     * @tparam count Number of independent scratch MultiFabs
+     * @param lev AMR level whose grid layout is used.
+     * @return The newly allocated MultiFabs, owned by the caller and released
+     *         when the array is destroyed.
      *
      * @pre The manager has been initialised.
      * @pre @p lev is an active level in the AMR hierarchy.
      *
-     * @note Scratch contents are not preserved when a level is created or
-     *       remade. The caller must initialise scratch data before reading it.
+     * @note Every call allocates independent storage, so sets for several
+     *       levels or integrator stages can be live at the same time.
+     * @note Regridding does not update existing sets. Do not reuse one after
+     *       its level has been remade or removed.
      *
      * @throws std::runtime_error if the manager has not been initialised.
-     * @throws std::invalid_argument if @p lev is invalid.
+     * @throws std::invalid_argument if @p lev is not an active level.
      */
-    amrex::Array<amrex::MultiFab, scratch_count>& get_scratch(int lev) {
+    template <int count> [[nodiscard]] ScratchArray<count> make_scratch(int lev) const {
+        static_assert(count >= 0);
         throw_if_not_initialised();
         throw_if_lev_inactive(lev);
-        return scratch[lev];
+        ScratchArray<count> result;
+        for (auto& mf : result) {
+            mf.define(boxArray(lev), DistributionMap(lev), ncomp, ngrow);
+        }
+        return result;
     }
 
   protected: // AmrCore virtual interface
@@ -940,13 +930,13 @@ class AMRStateManager : private amrex::AmrCore {
      * iterates on the initial grids; a later call discards the result of the
      * earlier one.
      *
-     * Defines the @c current, @c next and scratch MultiFabs for the supplied
-     * level and grid layout (see define_all()). The @c next state is
-     * populated by evaluating the PDE model's initial data function at the
-     * cell centres of the valid region of this level. It is not interpolated
-     * from the coarser level. The ghost cells of @c next are then filled
-     * (physical boundary conditions on level 0; physical boundary conditions
-     * and coarse interpolation of @c next[l-1] on finer levels).
+     * Defines the @c current and @c next MultiFabs for the supplied level and
+     * grid layout (see define_all()). The @c next state is populated by
+     * evaluating the PDE model's initial data function at the cell centres of
+     * the valid region of this level. It is not interpolated from the coarser
+     * level. The ghost cells of @c next are then filled (physical boundary
+     * conditions on level 0; physical boundary conditions and coarse
+     * interpolation of @c next[l-1] on finer levels).
      *
      * The state is deliberately NOT committed here: initialise() performs the
      * optional average-down and the final ghost refresh first, and commits
@@ -970,8 +960,8 @@ class AMRStateManager : private amrex::AmrCore {
      *      created by this callback at the same @p time (so that its @c next
      *      is populated and its @c next timestamp equals @p time).
      *
-     * @post All state and scratch MultiFabs at @p lev have been defined using
-     *       @p ba and @p dm.
+     * @post Both state MultiFabs at @p lev have been defined using @p ba and
+     *       @p dm.
      * @post @c next[l] is populated and ghost-filled, and its timestamp is
      *       @p time.
      * @post @c current[l] is invalid.
@@ -1012,10 +1002,10 @@ class AMRStateManager : private amrex::AmrCore {
      * @brief Creates a new fine level by interpolating from its coarser level (regridding only).
      *
      * AMReX calls this during regridding when a level appears that did not
-     * exist before. Defines the @c current, @c next and scratch MultiFabs for
-     * the supplied level, interpolates the coarse @c current state onto the
-     * new fine grid, fills the fine-level ghost cells and commits the result
-     * to @c current.
+     * exist before. Defines the @c current and @c next MultiFabs for the
+     * supplied level, interpolates the coarse @c current state onto the new
+     * fine grid, fills the fine-level ghost cells and commits the result to
+     * @c current.
      *
      * @par Data flow
      * Reads: @c current[l-1] (valid cells, used both for the interpolation
@@ -1108,8 +1098,6 @@ class AMRStateManager : private amrex::AmrCore {
      * @post The resulting @c current state is valid at @p time and the
      *       @c next timestamp is invalid.
      *
-     * @note Scratch MultiFabs are redefined and their previous contents are
-     *       discarded.
      * @note This implementation assumes that regridding takes place at a
      *       synchronisation point, with the relevant coarse and fine
      *       @c current states at the same time.
@@ -1154,22 +1142,20 @@ class AMRStateManager : private amrex::AmrCore {
     }
 
     /**
-     * @brief Clears all state and scratch MultiFabs at a level.
+     * @brief Clears both state MultiFabs at a level.
      *
      * AMReX calls this when a level is removed by regridding. Releases the
-     * allocations associated with the @c current, @c next and scratch
-     * MultiFabs at the requested level. Both state timestamps are reset to
-     * invalid_time.
+     * allocations associated with the @c current and @c next MultiFabs at the
+     * requested level. Both state timestamps are reset to invalid_time.
      *
      * @par Data flow
-     * Reads: nothing. Modifies: all buffers and timestamps of level @p lev
+     * Reads: nothing. Modifies: both buffers and timestamps of level @p lev
      * (released/invalidated). Other levels are unaffected.
      *
      * @param lev Level whose data is to be cleared.
      *
      * @post The @c current and @c next MultiFabs at @p lev are cleared.
      * @post Both state timestamps at @p lev are invalid.
-     * @post All scratch MultiFabs at @p lev are cleared.
      *
      * @note This method is an AmrCore callback; clear_all() checks that
      *       @p lev is within the active range.
@@ -1178,14 +1164,14 @@ class AMRStateManager : private amrex::AmrCore {
 
   private: // AmrCore virtual interface helpers
     /**
-     * @brief Defines all MultiFabs associated with a level.
+     * @brief Defines the state MultiFabs associated with a level.
      *
      * Registers the grid layout with the AmrCore base (so that
      * boxArray(), DistributionMap() and finestLevel() are valid for the level
      * while AMReX is still inside the level-creation callback, which is what
      * allows find_level() to work there), then discards any previous buffers
-     * of the level and defines fresh @c current, @c next and scratch
-     * MultiFabs using the supplied grid layout and distribution.
+     * of the level and defines fresh @c current and @c next MultiFabs using
+     * the supplied grid layout and distribution.
      *
      * The @c current timestamp is invalidated, while the @c next timestamp
      * is set to @p time. The newly defined state buffers are not populated
@@ -1193,7 +1179,7 @@ class AMRStateManager : private amrex::AmrCore {
      *
      * @par Data flow
      * Reads: nothing. Modifies: the AmrCore grid registration of @p lev (and
-     * finest level, if @p lev is above it), and all buffers and timestamps of
+     * finest level, if @p lev is above it), and both buffers and timestamps of
      * level @p lev. Previous contents of the level are discarded; callers that
      * need them (RemakeLevel()) must move them out first. Pointers or
      * references to the old buffers are invalidated.
@@ -1203,7 +1189,7 @@ class AMRStateManager : private amrex::AmrCore {
      * @param ba BoxArray defining the grid layout.
      * @param dm DistributionMapping defining the parallel distribution.
      *
-     * @post All MultiFabs at @p lev are defined using @p ba and @p dm.
+     * @post Both state MultiFabs at @p lev are defined using @p ba and @p dm.
      * @post The @c current timestamp is invalid.
      * @post The @c next timestamp equals @p time.
      *
@@ -1220,27 +1206,22 @@ class AMRStateManager : private amrex::AmrCore {
         // release all previous MultiFabs
         state_current[lev] = std::make_unique<amrex::MultiFab>();
         state_next[lev] = std::make_unique<amrex::MultiFab>();
-        scratch[lev] = amrex::Array<amrex::MultiFab, scratch_count>{};
 
         // define all MultiFabs
         state_current[lev]->define(ba, dm, ncomp, ngrow);
         times_current[lev] = invalid_time;
         state_next[lev]->define(ba, dm, ncomp, ngrow);
         times_next[lev] = time;
-        for (int id = 0; id < scratch_count; ++id) {
-            scratch[lev][id].define(ba, dm, ncomp, ngrow);
-        }
     }
 
     /**
-     * @brief Clears all state and scratch MultiFabs at a level.
+     * @brief Clears both state MultiFabs at a level.
      *
-     * Replaces the MultiFabs associated with the @c current, @c next and
-     * scratch state at the requested level with empty ones, and invalidates
-     * both state timestamps.
+     * Replaces the @c current and @c next MultiFabs at the requested level
+     * with empty ones, and invalidates both state timestamps.
      *
      * @par Data flow
-     * Reads: nothing. Modifies: all buffers and timestamps of level @p lev.
+     * Reads: nothing. Modifies: both buffers and timestamps of level @p lev.
      *
      * @param lev Level whose MultiFabs are to be cleared.
      *
@@ -1248,7 +1229,6 @@ class AMRStateManager : private amrex::AmrCore {
      *
      * @post Both state MultiFabs at @p lev are cleared.
      * @post Both state timestamps at @p lev are invalid.
-     * @post All scratch MultiFabs at @p lev are cleared.
      *
      * @throws std::invalid_argument if @p lev is not an active level.
      */
@@ -1258,7 +1238,6 @@ class AMRStateManager : private amrex::AmrCore {
         times_current[lev] = invalid_time;
         state_next[lev] = std::make_unique<amrex::MultiFab>();
         times_next[lev] = invalid_time;
-        scratch[lev] = amrex::Array<amrex::MultiFab, scratch_count>{};
     }
 
   private: // general helpers
@@ -1287,22 +1266,6 @@ class AMRStateManager : private amrex::AmrCore {
         if (lev < 0 || lev > finestLevel())
             throw std::invalid_argument("AMRStateManager: Requested level " + std::to_string(lev) +
                                         " does not exist; should be in [0," + std::to_string(finestLevel()) + "].");
-    }
-
-    /**
-     * @brief Checks whether a scratch-buffer index is valid.
-     *
-     * @param id Scratch-buffer index to validate.
-     *
-     * @throws std::invalid_argument if @p id is outside the range
-     *         \f$ [0,\texttt{scratch\_count}) \f$.
-     *
-     * @note If scratch_count is zero, no valid scratch-buffer index exists.
-     */
-    void throw_if_scratch_id_invalid(int id) const {
-        if (id < 0 || id >= scratch_count)
-            throw std::invalid_argument("AMRStateManager: Requested scratch id " + std::to_string(id) +
-                                        " does not fall within range [0," + std::to_string(scratch_count) + ").");
     }
 
     /**
@@ -1524,13 +1487,6 @@ class AMRStateManager : private amrex::AmrCore {
     using LevelVector = amrex::Vector<std::unique_ptr<amrex::MultiFab>>;
 
     /**
-     * @brief Container type for per-level scratch MultiFabs.
-     *
-     * Each entry owns @c scratch_count MultiFabs. The vectors are indexed by AMR level.
-     */
-    using ScratchLevelVector = amrex::Vector<amrex::Array<amrex::MultiFab, scratch_count>>;
-
-    /**
      * @brief Container type for per-level state timestamps.
      *
      * Each entry stores the timestamp associated with the corresponding
@@ -1580,16 +1536,4 @@ class AMRStateManager : private amrex::AmrCore {
      * after a successful commit.
      */
     TimesVector times_next;
-
-    /**
-     * @brief Scratch MultiFabs, indexed first by level and then by scratch ID.
-     *
-     * These MultiFabs provide temporary workspace for the integrator. They
-     * are allocated alongside the state buffers but are not associated with
-     * simulation times and their contents are not preserved across level
-     * creation or remaking.
-     *
-     * The inner array has a compile-time size of scratch_count.
-     */
-    ScratchLevelVector scratch;
 };

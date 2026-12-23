@@ -60,7 +60,7 @@ class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
     }
 
     virtual void computeNextState(amrex::Real time, amrex::Real dt, const amrex::MultiFab& current,
-                                  amrex::MultiFab& next, amrex::Array<amrex::MultiFab, scratch_count>& scratch) = 0;
+                                  amrex::MultiFab& next, amrex::Array<amrex::MultiFab, scratch_count> scratch) = 0;
 
   private:
     /**
@@ -75,7 +75,7 @@ class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
     void step_level(int lev, amrex::Real dt, bool is_last_step) {
         // 1. Compute the new state of this level from its current state.
         computeNextState(state.get_current_time(lev), dt, state.get_current(lev), state.get_next(lev),
-                         state.get_scratch(lev));
+                         state.template make_scratch<scratch_count>(lev));
         state.set_next_time(lev, state.get_current_time(lev) + dt);
 
         if (lev < state.finestLevel()) {
@@ -126,6 +126,6 @@ class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
     PDEModelType& pde_model; ///< Alias for the PDE model owned by the base class.
     AMRModelType amr_model;  ///< AMR configuration, error estimator and interpolator.
 
-    using State = AMRStateManager<PDEModelType, AMRModelType, scratch_count>; ///< Per-level state storage type.
+    using State = AMRStateManager<PDEModelType, AMRModelType>; ///< Per-level state storage type.
     State state; ///< Level hierarchy and its data. Declared last, as it references both models.
 };
