@@ -8,11 +8,13 @@
 
 #include "AMReX_AmrMesh.H"
 #include "LohnerEstimator.hpp"
+#include "MultiLevelIntegrator.hpp"
 #include "NoOpErrorEstimator.hpp"
 #include "pde-model/PDEModel.hpp"
 #include "pde-model/boundary-conditions/DirichletBC.hpp"
 #include "pde-model/initial-conditions/FunctionInit.hpp"
 #include "pde-model/rhs-decorators/NoOpRHS.hpp"
+#include "util/ScopedTimer.hpp"
 
 int main(int argc, char* argv[]) {
     amrex::Initialize(argc, argv);
@@ -53,13 +55,14 @@ int main(int argc, char* argv[]) {
         amr_info.grid_eff = 0.7;
         amr_info.n_proper = 1;
         amr_info.verbose = 0;
-        AMRModelType amr_model(amr_info);
+        AMRModelType amr_model(amr_info, 2);
 
-        // set up AMRStateManager
-        AMRStateManager<PDEModelType, AMRModelType, 0> state(pde_model, amr_model);
+        // set up MultiLevelIntegrator
+        MultiLevelIntegrator<PDEModelType, AMRModelType, 0> integrator(pde_model, amr_model);
 
-        state.initialise(0, true);
-        boxer::show(state.mesh(), 0);
+        integrator.initialise(0);
+        std::cout << "Initialised." << std::endl;
+        boxer::show(integrator.mesh(), RHSType::ngrow);
     }
     amrex::Finalize();
 }
