@@ -23,6 +23,8 @@
 #include <AMReX_MultiFabUtil.H>
 #include <AMReX_TagBox.H>
 
+namespace treesap {
+
 /**
  * @brief Manages the per-level state hierarchy used by a MultiLevelIntegrator.
  *
@@ -131,7 +133,7 @@
  * @tparam AMRModelType AMR model type providing the AMR configuration and
  *         spatial interpolation operator.
  *
- * @pre PDEModelType satisfies treesap::PDEModelConcept.
+ * @pre PDEModelType satisfies PDEModelConcept.
  * @pre AMRModelType satisfies AMRModelConcept.
  * @pre PDEModelType::ncomp equals AMRModelType::ncomp.
  * @pre PDEModelType::ngrow is greater than or equal to AMRModelType::ngrow.
@@ -147,7 +149,7 @@
  *       operations on its state buffers.
  */
 template <typename PDEModelType, typename AMRModelType>
-    requires(treesap::PDEModelConcept<PDEModelType> && AMRModelConcept<AMRModelType>)
+    requires(PDEModelConcept<PDEModelType> && AMRModelConcept<AMRModelType>)
 class AMRStateManager : private amrex::AmrCore {
 
     static_assert(PDEModelType::ncomp == AMRModelType::ncomp);
@@ -911,7 +913,7 @@ class AMRStateManager : private amrex::AmrCore {
                 amrex::IntVect idx{i, j, k};
                 bool refine = false;
 
-                treesap::static_for<ncomp>([&] AMREX_GPU_DEVICE<int comp>() {
+                static_for<ncomp>([&] AMREX_GPU_DEVICE<int comp>() {
                     refine = refine || error_estimator.template operator()<comp>(idx, time, arr, geom);
                 });
 
@@ -989,7 +991,7 @@ class AMRStateManager : private amrex::AmrCore {
                 amrex::Real y = lo[1] + (j - domain.smallEnd(1) + 0.5) * dx[1];
                 amrex::Real z = lo[2] + (k - domain.smallEnd(2) + 0.5) * dx[2];
 
-                treesap::static_for<ncomp>(
+                static_for<ncomp>(
                     [=] AMREX_GPU_DEVICE<int comp>() { arr(i, j, k, comp) = init.template operator()<comp>(x, y, z); });
             });
         }
@@ -1537,3 +1539,4 @@ class AMRStateManager : private amrex::AmrCore {
      */
     TimesVector times_next;
 };
+} // namespace treesap

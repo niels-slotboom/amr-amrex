@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <type_traits>
 
+namespace treesap {
+
 template <typename F>
 concept ErrorEstimatorConcept = std::is_trivially_copyable_v<F> && requires {
     typename std::integral_constant<int, F::ncomp>; // must match the PDEModel ncomp
@@ -44,3 +46,5 @@ concept AMRModelConcept = requires {
     { m.get_amr_info() } -> std::same_as<const amrex::AmrInfo&>;
     { m.get_interpolator() } -> std::same_as<amrex::Interpolater&>;
 };
+
+} // namespace treesap

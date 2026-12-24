@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <utility>
 
+namespace treesap {
+
 template <typename ErrorEstimatorType_, typename InterpolatorType = amrex::PCInterp>
     requires(ErrorEstimatorConcept<ErrorEstimatorType_> && std::derived_from<InterpolatorType, amrex::Interpolater>)
 class AMRModel {
@@ -45,3 +47,5 @@ class AMRModel {
 };
 
 static_assert(AMRModelConcept<AMRModel<NoOpErrorEstimator<1, 1>>>);
+
+} // namespace treesap

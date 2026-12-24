@@ -7,6 +7,7 @@
 #include "AMRStateManager.hpp"
 
 #include "AMReX_AmrMesh.H"
+#include "EulerScheme.hpp"
 #include "LohnerEstimator.hpp"
 #include "MultiLevelIntegrator.hpp"
 #include "NoOpErrorEstimator.hpp"
@@ -38,8 +39,8 @@ int main(int argc, char* argv[]) {
         PDEModelType pde_model({"f"}, geom, cfl_factor, cfl_exponent, rhs, init);
 
         // set up AMR model
-        using ErrorEstimatorType = LohnerEstimator<RHSType::ncomp>;
-        using AMRModelType = AMRModel<ErrorEstimatorType>;
+        using ErrorEstimatorType = treesap::LohnerEstimator<RHSType::ncomp>;
+        using AMRModelType = treesap::AMRModel<ErrorEstimatorType>;
         amrex::AmrInfo amr_info;
 
         amr_info.max_level = 3;
@@ -58,7 +59,8 @@ int main(int argc, char* argv[]) {
         AMRModelType amr_model(amr_info, 2);
 
         // set up MultiLevelIntegrator
-        MultiLevelIntegrator<PDEModelType, AMRModelType, 0> integrator(pde_model, amr_model);
+        treesap::MultiLevelIntegrator<treesap::EulerScheme<PDEModelType>, PDEModelType, AMRModelType> integrator(
+            pde_model, amr_model);
 
         integrator.initialise(0);
         std::cout << "Initialised." << std::endl;

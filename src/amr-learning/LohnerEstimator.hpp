@@ -7,6 +7,8 @@
 #include "tensor/SymRank2Alias.hpp"
 #include "tensor/tensor_operations.hpp"
 
+namespace treesap {
+
 template <int ncomp_> struct LohnerEstimator {
     static constexpr int ncomp = ncomp_;
     static constexpr int ngrow = 1;
@@ -18,7 +20,6 @@ template <int ncomp_> struct LohnerEstimator {
     AMREX_FORCE_INLINE AMREX_GPU_HOST_DEVICE bool operator()(const amrex::IntVect& idx, amrex::Real time,
                                                              const amrex::Array4<const amrex::Real> arr,
                                                              const amrex::GeometryData& geom) const {
-        using namespace treesap;
         using namespace tensor;
         using namespace stencil;
 
@@ -37,4 +38,5 @@ template <int ncomp_> struct LohnerEstimator {
     }
 };
 
-// static_assert(ErrorEstimatorConcept<LohnerEstimator<1>>);
+static_assert(ErrorEstimatorConcept<LohnerEstimator<1>>);
+} // namespace treesap

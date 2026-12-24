@@ -6,34 +6,52 @@
 #include "util/cexprmath.hpp"
 #include <stdexcept>
 
+#include "IntegrationScheme.hpp"
+
+namespace treesap {
+
 /**
  * @brief Time integrator for a block-structured AMR hierarchy with subcycling.
  *
  * Each level takes several smaller time steps for every step of its next
  * coarser level. The number of substeps is r^p, where r is the refinement
- * ratio and p is the PDE model's CFL exponent. The state buffers are owned by
- * an AMRStateManager.
+ * ratio and p is the PDE model's CFL exponent.
  *
+ * The work is split between two members: the scheme advances a single level by
+ * one time step, while this class handles subcycling, synchronisation between
+ * levels and regridding. The state buffers are owned by an AMRStateManager.
+ *
+ * @tparam SchemeType Single-level time integration scheme, derived from
+ *         IntegrationScheme. Its @c scratch_count sets the number of scratch
+ *         MultiFabs provided to each step.
  * @tparam PDEModelType PDE model type.
  * @tparam AMRModelType AMR model type.
- * @tparam scratch_count Number of scratch MultiFabs per level.
  */
-template <typename PDEModelType, typename AMRModelType, int scratch_count = 0>
-    requires(treesap::PDEModelConcept<PDEModelType> && AMRModelConcept<AMRModelType>)
-class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
-    using Base = treesap::Integrator<PDEModelType>;
+template <typename SchemeType, typename PDEModelType, typename AMRModelType>
+    requires(PDEModelConcept<PDEModelType> && AMRModelConcept<AMRModelType> &&
+             IntegrationSchemeFor<SchemeType, PDEModelType>)
+class MultiLevelIntegrator : public Integrator<PDEModelType> {
+    using Base = Integrator<PDEModelType>;
     using Base::model;
     using Base::time;
+
+    static constexpr int scratch_count = SchemeType::scratch_count;
 
   public:
     /**
      * @brief Constructs the integrator, taking ownership of both models.
      *
+     * The scheme is given a callback through which it can fill the ghost cells
+     * of a MultiFab at a given time.
+     *
      * @throws std::runtime_error if any refinement ratio differs between
      *         directions.
      */
     MultiLevelIntegrator(PDEModelType pde_model_, AMRModelType amr_model_)
-        : Base(std::move(pde_model_)), pde_model(model), amr_model(std::move(amr_model_)), state(pde_model, amr_model) {
+        : Base(std::move(pde_model_)), pde_model(model), amr_model(std::move(amr_model_)), state(pde_model, amr_model),
+          scheme(pde_model, [&](amrex::MultiFab& mf, amrex::Real time) {
+              state.FillPatch(mf, time, State::CoarseSource::Both); // forward to the state manager
+          }) {
         for (const auto& ratio : amr_model.get_amr_info().ref_ratio) {
             if (ratio[0] != ratio[1] || ratio[1] != ratio[2] || ratio[2] != ratio[0]) {
                 throw std::runtime_error("Refinement ratios must be the same in all directions.");
@@ -59,9 +77,6 @@ class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
         return dt;
     }
 
-    virtual void computeNextState(amrex::Real time, amrex::Real dt, const amrex::MultiFab& current,
-                                  amrex::MultiFab& next, amrex::Array<amrex::MultiFab, scratch_count> scratch) = 0;
-
   private:
     /**
      * @brief Advances level @p lev, and all finer levels, by @p dt.
@@ -73,9 +88,10 @@ class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
      *        that its parent can first average it down.
      */
     void step_level(int lev, amrex::Real dt, bool is_last_step) {
-        // 1. Compute the new state of this level from its current state.
-        computeNextState(state.get_current_time(lev), dt, state.get_current(lev), state.get_next(lev),
-                         state.template make_scratch<scratch_count>(lev));
+        // 1. Let the scheme compute the next state of this level from its current state.
+        scheme.computeNextState(state.get_current(lev), state.get_next(lev),
+                                state.template make_scratch<scratch_count>(lev), state.get_current_time(lev), dt,
+                                state.Geom(lev));
         state.set_next_time(lev, state.get_current_time(lev) + dt);
 
         if (lev < state.finestLevel()) {
@@ -103,7 +119,8 @@ class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
             // CoarseSource is ignored on level 0.
             state.FillPatch(state.get_next(lev), state.get_next_time(lev), State::CoarseSource::Both);
             state.commit_next_to_current(lev);
-            // 6. Levels lev and finer now agree in time, but coarser ones do not.
+            // 6. Levels lev and finer now agree in time, but coarser ones do not
+            //    (level 0 has no coarser levels).
             sync_point_callback(lev);
         }
     }
@@ -127,5 +144,9 @@ class MultiLevelIntegrator : public treesap::Integrator<PDEModelType> {
     AMRModelType amr_model;  ///< AMR configuration, error estimator and interpolator.
 
     using State = AMRStateManager<PDEModelType, AMRModelType>; ///< Per-level state storage type.
-    State state; ///< Level hierarchy and its data. Declared last, as it references both models.
+    State state; ///< Level hierarchy and its data. Declared after both models, as it references them.
+
+    SchemeType scheme; ///< Single-level scheme. Declared after @c state, which its FillPatch callback uses.
 };
+
+} // namespace treesap

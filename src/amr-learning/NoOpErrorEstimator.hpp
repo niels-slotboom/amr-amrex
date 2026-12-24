@@ -3,6 +3,8 @@
 #include "AMRModelConcepts.hpp"
 #include <AMReX.H>
 
+namespace treesap {
+
 template <int ncomp_, int ngrow_, bool tag_val = false> struct NoOpErrorEstimator {
     static constexpr int ncomp = ncomp_;
     static constexpr int ngrow = ngrow_;
@@ -16,3 +18,5 @@ template <int ncomp_, int ngrow_, bool tag_val = false> struct NoOpErrorEstimato
 };
 
 static_assert(ErrorEstimatorConcept<NoOpErrorEstimator<1, 1>>);
+
+} // namespace treesap
